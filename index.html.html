@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>피카츄 배구 (스피드런)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        #gameCanvas {
+            image-rendering: pixelated;
+        }
+        /* 모바일 터치 하이라이트 방지 */
+        button { -webkit-tap-highlight-color: transparent; }
+    </style>
+</head>
+<body class="bg-gray-800 font-sans min-h-screen flex flex-col items-center justify-center p-2 sm:p-4">
+
+    <div class="w-full max-w-4xl bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
+        
+        <!-- 게임 캔버스 컨테이너 -->
+        <div class="relative w-full aspect-[2/1] bg-blue-300">
+            <canvas id="gameCanvas" class="w-full h-full block"></canvas>
+            
+            <!-- UI 오버레이 -->
+            <div id="ui-layer" class="absolute inset-0 flex flex-col items-center justify-center bg-black/60 text-white p-4">
+                <h1 id="title-text" class="text-4xl sm:text-5xl font-bold mb-4 text-yellow-400 drop-shadow-md">피카츄 배구</h1>
+                <p id="desc-text" class="text-lg mb-6 text-center">AI를 상대로 5점을 먼저 내세요!<br>빨리 이길수록 순위가 높아집니다.</p>
+                
+                <button id="start-btn" class="px-8 py-3 bg-yellow-400 hover:bg-yellow-500 text-black font-bold text-xl rounded-full transition transform hover:scale-105">게임 시작</button>
+
+                <!-- 점수 저장 폼 (숨김) -->
+                <div id="score-form" class="hidden flex-col items-center w-full max-w-md bg-white text-black p-6 rounded-xl shadow-lg mt-4">
+                    <h2 class="text-2xl font-bold mb-2">🎉 승리! 🎉</h2>
+                    <p class="text-gray-600 mb-4">클리어 시간: <span id="final-time" class="font-bold text-blue-600">0.00</span> 초</p>
+                    <div class="flex w-full gap-2">
+                        <input type="text" id="player-name" placeholder="이름 (10자 이내)" maxlength="10" class="flex-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <button id="save-btn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-semibold transition whitespace-nowrap">기록 저장</button>
+                    </div>
+                    <p id="save-msg" class="text-sm text-green-600 mt-2 hidden">점수가 저장되었습니다!</p>
+                    <button id="restart-btn" class="mt-4 text-sm text-gray-500 underline">메인으로 돌아가기</button>
+                </div>
+            </div>
+            
+            <!-- 실시간 점수 표시 -->
+            <div id="hud" class="hidden absolute top-4 left-0 w-full flex justify-between px-8 text-3xl font-bold text-white drop-shadow-lg pointer-events-none">
+                <span id="player-score" class="text-yellow-300">0</span>
+                <span id="game-timer" class="text-xl">0.0 초</span>
+                <span id="ai-score" class="text-red-300">0</span>
+            </div>
+        </div>
+
+        <!-- 모바일 터치 컨트롤 (작은 화면에서만 보임) -->
+        <div class="sm:hidden grid grid-cols-3 gap-2 p-4 bg-gray-100 border-b">
+            <button id="btn-left" class="bg-gray-300 active:bg-gray-400 p-4 rounded-xl font-bold text-2xl select-none">⬅️</button>
+            <button id="btn-right" class="bg-gray-300 active:bg-gray-400 p-4 rounded-xl font-bold text-2xl select-none">➡️</button>
+            <button id="btn-up" class="bg-gray-300 active:bg-gray-400 p-4 rounded-xl font-bold text-xl select-none">점프⬆️</button>
+        </div>
+
+        <!-- 리더보드 영역 -->
+        <div class="p-6 bg-white">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-2xl font-bold text-gray-800">🏆 명예의 전당 (최단 시간)</h2>
+                <button id="refresh-btn" class="text-sm text-blue-500 hover:text-blue-700 font-semibold flex items-center gap-1">
+                    <span>새로고침</span>
+                </button>
+            </div>
+            
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="border-b-2 border-gray-200 text-gray-600 text-sm sm:text-base">
+                            <th class="py-2 px-2 sm:px-4 font-semibold w-12 sm:w-16">순위</th>
+                            <th class="py-2 px-2 sm:px-4 font-semibold">이름</th>
+                            <th class="py-2 px-2 sm:px-4 font-semibold text-right">클리어 시간</th>
+                        </tr>
+                    </thead>
+                    <tbody id="leaderboard-body">
+                        <tr><td colspan="3" class="py-4 text-center text-gray-400">데이터를 불러오는 중...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 🚨 이전에 생성한 구글 앱스 스크립트 '웹 앱 URL'을 그대로 사용하세요!
+        // ==========================================
+        const gasUrl = "여기에_복사한_웹앱_URL을_붙여넣으세요"; 
+
+        // 게임 캔버스 설정
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 800;
+        canvas.height = 400;
+
+        // 게임 상수
+        const GRAVITY = 0.6;
+        const GROUND_Y = 350;
+        const MAX_SCORE = 5;
+
+        // 게임 상태: 'idle', 'playing', 'point', 'gameover', 'victory'
+        let state = 'idle';
+        let pScore = 0;
+        let aScore = 0;
+        let gameStartTime = 0;
+        let totalPlayTime = 0;
+        let pointPauseTime = 0;
+
+        // 입력 키 추적
+        const keys = { ArrowLeft: false, ArrowRight: false, ArrowUp: false };
+
+        // 오브젝트 정의
+        const player = { x: 100, y: 0, w: 60, h: 60, vx: 0, vy: 0, speed: 6, jump: -12 };
+        const ai = { x: 640, y: 0, w: 60, h: 60, vx: 0, vy: 0, speed: 4.5, jump: -12 };
+        const ball = { x: 200, y: 100, r: 20, vx: 0, vy: 0 };
+        const net = { x: 390, y: 220, w: 20, h: 130 };
+
+        // HTML 요소
+        const uiLayer = document.getElementById('ui-layer');
+        const titleText = document.getElementById('title-text');
+        const descText = document.getElementById('desc-text');
+        const startBtn = document.getElementById('start-btn');
+        const scoreForm = document.getElementById('score-form');
+        const hud = document.getElementById('hud');
+        const playerScoreEl = document.getElementById('player-score');
+        const aiScoreEl = document.getElementById('ai-score');
+        const timerEl = document.getElementById('game-timer');
+
+        // 모바일 터치 이벤트 연결
+        const setupTouch = (id, key) => {
+            const btn = document.getElementById(id);
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+            btn.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
+        };
+        setupTouch('btn-left', 'ArrowLeft');
+        setupTouch('btn-right', 'ArrowRight');
+        setupTouch('btn-up', 'ArrowUp');
+
+        // 키보드 이벤트 연결
+        window.addEventListener('keydown', e => { if (keys.hasOwnProperty(e.code)) keys[e.code] = true; });
+        window.addEventListener('keyup', e => { if (keys.hasOwnProperty(e.code)) keys[e.code] = false; });
+
+        function resetPositions(serveToPlayer) {
+            player.x = 100; player.y = GROUND_Y - player.h; player.vx = 0; player.vy = 0;
+            ai.x = 640; ai.y = GROUND_Y - ai.h; ai.vx = 0; ai.vy = 0;
+            
+            ball.y = 100;
+            ball.vy = 0;
+            if (serveToPlayer) {
+                ball.x = 200; ball.vx = 0;
+            } else {
+                ball.x = 600; ball.vx = 0;
+            }
+        }
+
+        function startGame() {
+            state = 'playing';
+            pScore = 0;
+            aScore = 0;
+            updateHUD();
+            resetPositions(true);
+            
+            uiLayer.classList.add('hidden');
+            scoreForm.classList.add('hidden');
+            hud.classList.remove('hidden');
+            
+            gameStartTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function checkCollision(r1, circle) {
+            // 사각형(플레이어)과 원(공)의 충돌 확인
+            let testX = circle.x;
+            let testY = circle.y;
+            
+            if (circle.x < r1.x) testX = r1.x;
+            else if (circle.x > r1.x + r1.w) testX = r1.x + r1.w;
+            if (circle.y < r1.y) testY = r1.y;
+            else if (circle.y > r1.y + r1.h) testY = r1.y + r1.h;
+
+            let distX = circle.x - testX;
+            let distY = circle.y - testY;
+            let distance = Math.sqrt((distX*distX) + (distY*distY));
+            return distance <= circle.r;
+        }
+
+        function updatePhysics() {
+            if (state !== 'playing') return;
+
+            // 타이머 업데이트
+            const currentTime = performance.now();
+            timerEl.innerText = ((currentTime - gameStartTime) / 1000).toFixed(1) + " 초";
+
+            // 플레이어 이동
+            if (keys.ArrowLeft) player.vx = -player.speed;
+            else if (keys.ArrowRight) player.vx = player.speed;
+            else player.vx = 0;
+
+            if (keys.ArrowUp && player.y >= GROUND_Y - player.h) {
+                player.vy = player.jump;
+            }
+
+            // AI 이동 (간단한 공 추적 로직)
+            if (ball.x > 400 && ball.y < GROUND_Y) {
+                let targetX = ball.x - ai.w/2;
+                if (ai.x < targetX - 10) ai.vx = ai.speed;
+                else if (ai.x > targetX + 10) ai.vx = -ai.speed;
+                else ai.vx = 0;
+
+                // 공이 가까워지면 점프
+                if (ball.y > ai.y - 120 && ball.vy > 0 && ai.y >= GROUND_Y - ai.h) {
+                    ai.vy = ai.jump;
+                }
+            } else {
+                // 자기 진영 중앙으로 복귀
+                if (ai.x < 580) ai.vx = ai.speed;
+                else if (ai.x > 620) ai.vx = -ai.speed;
+                else ai.vx = 0;
+            }
+
+            // 중력 적용
+            player.vy += GRAVITY;
+            ai.vy += GRAVITY;
+            ball.vy += GRAVITY;
+
+            // 위치 업데이트
+            player.x += player.vx;
+            player.y += player.vy;
+            ai.x += ai.vx;
+            ai.y += ai.vy;
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+
+            // 플레이어 바닥 및 벽면 충돌
+            if (player.y > GROUND_Y - player.h) { player.y = GROUND_Y - player.h; player.vy = 0; }
+            if (player.x < 0) player.x = 0;
+            if (player.x > 400 - player.w - 10) player.x = 400 - player.w - 10; // 네트 못넘게
+
+            // AI 바닥 및 벽면 충돌
+            if (ai.y > GROUND_Y - ai.h) { ai.y = GROUND_Y - ai.h; ai.vy = 0; }
+            if (ai.x > canvas.width - ai.w) ai.x = canvas.width - ai.w;
+            if (ai.x < 400 + 10) ai.x = 400 + 10;
+
+            // 공 벽면 충돌
+            if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx *= -0.8; }
+            if (ball.x + ball.r > canvas.width) { ball.x = canvas.width - ball.r; ball.vx *= -0.8; }
+            if (ball.y - ball.r < 0) { ball.y = ball.r; ball.vy *= -0.8; }
+
+            // 네트 충돌 (단순화된 바운딩 박스)
+            if (ball.x + ball.r > net.x && ball.x - ball.r < net.x + net.w && ball.y + ball.r > net.y) {
+                if (ball.y < net.y + 10) { // 네트 위를 맞음
+                    ball.vy *= -0.8;
+                    ball.y = net.y - ball.r;
+                } else if (ball.x < net.x + net.w/2) { // 네트 왼쪽
+                    ball.vx *= -0.8;
+                    ball.x = net.x - ball.r;
+                } else { // 네트 오른쪽
+                    ball.vx *= -0.8;
+                    ball.x = net.x + net.w + ball.r;
+                }
+            }
+
+            // 플레이어와 공 충돌
+            if (checkCollision(player, ball)) {
+                ball.vy = -12; // 위로 튕기기
+                ball.vx = (ball.x - (player.x + player.w/2)) * 0.3; // 맞는 위치에 따라 좌우 방향 결정
+                // 너무 느린 공 방지
+                if(Math.abs(ball.vx) < 2) ball.vx = (ball.vx >= 0 ? 3 : -3);
+            }
+            if (checkCollision(ai, ball)) {
+                ball.vy = -12;
+                ball.vx = (ball.x - (ai.x + ai.w/2)) * 0.3;
+                if(Math.abs(ball.vx) < 2) ball.vx = (ball.vx >= 0 ? 3 : -3);
+            }
+
+            // 바닥에 닿았을 때 (점수 판정)
+            if (ball.y + ball.r >= GROUND_Y) {
+                if (ball.x < 400) {
+                    aScore++;
+                    handlePointScored(false);
+                } else {
+                    pScore++;
+                    handlePointScored(true);
+                }
+            }
+        }
+
+        function handlePointScored(playerWonPoint) {
+            updateHUD();
+            if (pScore >= MAX_SCORE) {
+                state = 'victory';
+                totalPlayTime = Math.floor(performance.now() - gameStartTime);
+                showResultScreen(true);
+            } else if (aScore >= MAX_SCORE) {
+                state = 'gameover';
+                showResultScreen(false);
+            } else {
+                state = 'point';
+                pointPauseTime = performance.now();
+                // 1초 후 리셋
+                setTimeout(() => {
+                    if (state === 'point') {
+                        resetPositions(!playerWonPoint); // 점수 잃은 쪽이 서브
+                        state = 'playing';
+                    }
+                }, 1000);
+            }
+        }
+
+        function updateHUD() {
+            playerScoreEl.innerText = pScore;
+            aiScoreEl.innerText = aScore;
+        }
+
+        function showResultScreen(isVictory) {
+            uiLayer.classList.remove('hidden');
+            startBtn.classList.add('hidden');
+            descText.classList.add('hidden');
+            
+            if (isVictory) {
+                titleText.innerText = "승리하셨습니다!";
+                document.getElementById('final-time').innerText = (totalPlayTime / 1000).toFixed(2);
+                scoreForm.classList.remove('hidden');
+                scoreForm.classList.add('flex');
+                document.getElementById('player-name').focus();
+            } else {
+                titleText.innerText = "패배했습니다...";
+                scoreForm.classList.add('hidden');
+                scoreForm.classList.remove('flex');
+                startBtn.innerText = "다시 도전하기";
+                startBtn.classList.remove('hidden');
+            }
+        }
+
+        function drawCharacter(x, y, w, h, isPlayer) {
+            // 몸통 (피카츄 색상)
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(x, y, w, h);
+            
+            // 귀 (간단한 사각형)
+            ctx.fillStyle = '#ca8a04';
+            ctx.fillRect(x + (isPlayer ? 5 : w-15), y - 10, 10, 15);
+
+            // 볼 (빨간색)
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(x + (isPlayer ? 10 : w-20), y + 25, 10, 10);
+
+            // 눈
+            ctx.fillStyle = 'black';
+            ctx.fillRect(x + (isPlayer ? 15 : w-25), y + 10, 8, 8);
+        }
+
+        function drawBall(x, y, r) {
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle = 'white';
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.arc(x, y, r, Math.PI, Math.PI * 2);
+            ctx.fillStyle = '#ef4444';
+            ctx.fill();
+            
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#000';
+            ctx.stroke();
+
+            // 가운데 선
+            ctx.beginPath();
+            ctx.moveTo(x - r, y);
+            ctx.lineTo(x + r, y);
+            ctx.stroke();
+            
+            // 가운데 버튼
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.3, 0, Math.PI * 2);
+            ctx.fillStyle = 'white';
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        function draw() {
+            // 배경 (하늘)
+            ctx.fillStyle = '#87CEEB';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 바닥
+            ctx.fillStyle = '#86efac'; // 연초록 잔디
+            ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+            ctx.fillStyle = '#4ade80'; // 진초록 선
+            ctx.fillRect(0, GROUND_Y, canvas.width, 5);
+
+            // 네트
+            ctx.fillStyle = '#4b5563'; // 짙은 회색
+            ctx.fillRect(net.x, net.y, net.w, net.h);
+            ctx.fillStyle = '#d1d5db'; // 네트 상단 흰 띠
+            ctx.fillRect(net.x - 2, net.y, net.w + 4, 10);
+
+            // 플레이어 & AI
+            drawCharacter(player.x, player.y, player.w, player.h, true);
+            drawCharacter(ai.x, ai.y, ai.w, ai.h, false);
+
+            // 공
+            drawBall(ball.x, ball.y, ball.r);
+
+            // 점수 판정 시 텍스트 효과
+            if (state === 'point') {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                ctx.fillRect(0, canvas.height/2 - 40, canvas.width, 80);
+                ctx.fillStyle = '#eab308';
+                ctx.font = 'bold 40px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('POINT!', canvas.width/2, canvas.height/2 + 15);
+            }
+        }
+
+        function gameLoop() {
+            if (state === 'playing' || state === 'point') {
+                updatePhysics();
+                draw();
+                requestAnimationFrame(gameLoop);
+            } else if (state === 'victory' || state === 'gameover') {
+                draw(); // 마지막 화면 유지
+            }
+        }
+
+        // 초기 화면 그리기
+        resetPositions(true);
+        draw();
+
+        // 버튼 이벤트
+        startBtn.addEventListener('click', startGame);
+        document.getElementById('restart-btn').addEventListener('click', () => {
+            state = 'idle';
+            uiLayer.classList.remove('hidden');
+            scoreForm.classList.add('hidden');
+            titleText.innerText = "피카츄 배구";
+            descText.classList.remove('hidden');
+            startBtn.innerText = "게임 시작";
+            startBtn.classList.remove('hidden');
+            hud.classList.add('hidden');
+            resetPositions(true);
+            draw();
+        });
+
+        // ==========================================
+        // 구글 시트 연동 기능 (이전 코드 재사용)
+        // ==========================================
+        const saveBtn = document.getElementById('save-btn');
+        const saveMsg = document.getElementById('save-msg');
+        const playerNameInput = document.getElementById('player-name');
+        const refreshBtn = document.getElementById('refresh-btn');
+
+        async function saveScore() {
+            const name = playerNameInput.value.trim() || '익명';
+            if (totalPlayTime === 0) return;
+
+            saveBtn.disabled = true;
+            saveBtn.innerText = "저장 중...";
+
+            const url = isUrlConfigured() 
+                ? `${gasUrl}?action=save&name=${encodeURIComponent(name)}&score=${totalPlayTime}`
+                : null;
+
+            try {
+                if(url) {
+                    await fetch(url);
+                } else {
+                    await new Promise(r => setTimeout(r, 500)); 
+                }
+                saveMsg.classList.remove('hidden');
+                saveBtn.innerText = "완료";
+                loadLeaderboard(); // 기록 후 순위표 갱신
+            } catch (error) {
+                alert('점수 저장에 실패했습니다. 인터넷 연결을 확인해주세요.');
+                saveBtn.disabled = false;
+                saveBtn.innerText = "기록 저장";
+            }
+        }
+        saveBtn.addEventListener('click', saveScore);
+
+        async function loadLeaderboard() {
+            const tbody = document.getElementById('leaderboard-body');
+            tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-gray-400">데이터를 불러오는 중...</td></tr>';
+
+            if(!isUrlConfigured()) {
+                // 테스트용 가짜 데이터
+                renderLeaderboard([
+                    {name: "지우", score: 15430},
+                    {name: "이슬", score: 21200},
+                    {name: "로켓단", score: 45000}
+                ]);
+                return;
+            }
+
+            try {
+                const response = await fetch(`${gasUrl}?action=get`);
+                const data = await response.json();
+                renderLeaderboard(data);
+            } catch (error) {
+                tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-red-500">순위표를 불러오지 못했습니다.</td></tr>';
+            }
+        }
+
+        function renderLeaderboard(data) {
+            const tbody = document.getElementById('leaderboard-body');
+            tbody.innerHTML = '';
+
+            if(data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-gray-400">아직 기록이 없습니다. 첫 번째로 도전해보세요!</td></tr>';
+                return;
+            }
+
+            data.forEach((item, index) => {
+                let rankIcon = index + 1;
+                if(index === 0) rankIcon = '🥇';
+                else if(index === 1) rankIcon = '🥈';
+                else if(index === 2) rankIcon = '🥉';
+
+                // 점수는 ms 단위이므로 초 단위로 변환해서 표시
+                const timeInSeconds = (item.score / 1000).toFixed(2);
+
+                const tr = document.createElement('tr');
+                tr.className = "border-b border-gray-100 hover:bg-gray-50 text-sm sm:text-base";
+                tr.innerHTML = `
+                    <td class="py-2 px-2 sm:px-4 font-bold text-gray-700">${rankIcon}</td>
+                    <td class="py-2 px-2 sm:px-4 font-medium text-gray-800">${item.name}</td>
+                    <td class="py-2 px-2 sm:px-4 text-right text-blue-600 font-semibold">${timeInSeconds} 초</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function isUrlConfigured() {
+            return !gasUrl.includes("여기에_복사한_웹앱_URL");
+        }
+
+        refreshBtn.addEventListener('click', loadLeaderboard);
+        window.onload = loadLeaderboard;
+
+    </script>
+</body>
+</html>
